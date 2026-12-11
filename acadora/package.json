@@ -1,0 +1,1 @@
+{"name":"acadora","private":true,"type":"module","workspaces":["frontend","backend"],"scripts":{"build":"npm run build -w frontend && npm run build -w backend","dev":"vite frontend --config frontend/vite.config.ts"}}
