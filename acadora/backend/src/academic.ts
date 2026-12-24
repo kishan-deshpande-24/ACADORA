@@ -106,37 +106,115 @@ academic.patch('/substitutes/:id',async(req,res)=>{
   }
   res.json({id:recordId});
 });
-const activitySelect=`SELECT a.*,sub.name subject,sub.code,s.name section,sy.topic,p.start_time,u.name faculty
+const activitySelect=`SELECT a.*,sub.name subject,sub.code,s.name section,sy.topic,p.start_time,u.name faculty,r.latitude room_lat,r.longitude room_lng
   FROM activities a JOIN entries e ON e.id=a.entry_id JOIN sections s ON s.id=e.section_id
-  JOIN periods p ON p.id=e.period_id JOIN syllabus sy ON sy.id=a.unit_id JOIN subjects sub ON sub.id=sy.subject_id JOIN users u ON u.id=a.faculty_id`;
+  JOIN periods p ON p.id=e.period_id JOIN syllabus sy ON sy.id=a.unit_id JOIN subjects sub ON sub.id=sy.subject_id JOIN users u ON u.id=a.faculty_id
+  JOIN rooms r ON r.id=e.room_id`;
 academic.get('/activities',async(req,res)=>{
   allow(req.user,'admin','hod','coordinator','teacher','faculty','cr');
-  const [filter,args]=scope(req.user,'s','a.faculty_id');
-  const data=await rows(activitySelect+' WHERE '+filter+' ORDER BY a.class_date DESC,a.id DESC LIMIT 200',args);
+  const u=req.user;
+  let extra='';
+  const args:any[]=[];
+  if(u.role==='cr'){extra+=' AND a.faculty_id IN (SELECT id FROM users WHERE role=\'cr\' AND section_id=s.id)';}
+  else if(u.role==='faculty'){extra+=' AND (e.faculty_id=? OR EXISTS(SELECT 1 FROM affected af WHERE af.entry_id=e.id AND af.substitute_id=?))';args.push(u.id,u.id);}
+  else if(u.role==='teacher'){extra+=' AND s.section_id IS NOT NULL AND EXISTS(SELECT 1 FROM users t WHERE t.role=\'teacher\' AND t.section_id=s.id AND t.id=?)';args.push(u.id);}
+  else if(u.role==='coordinator'){extra+=' AND s.year_id=? AND s.semester=? AND EXISTS(SELECT 1 FROM users c WHERE c.role=\'coordinator\' AND c.department_id=s.department_id AND c.id=?)';args.push(u.section_id?0:0,u.section_id?0:0,u.id);}
+  else if(u.role==='hod'){extra+=' AND s.department_id=?';args.push(u.department_id);}
+  const [filter,filterArgs]=scope(req.user,'s','a.faculty_id');
+  const data=await rows(activitySelect+' WHERE '+filter+extra+' ORDER BY a.class_date DESC,a.id DESC LIMIT 200',[...filterArgs,...args]);
   for(const item of data) item.history=await rows('SELECT ap.stage,ap.decision,ap.remarks,ap.created_at,u.name reviewer FROM approvals ap JOIN users u ON u.id=ap.user_id WHERE activity_id=? ORDER BY ap.id',[item.id]);
   res.json(data);
 });
 academic.post('/activities',async(req,res)=>{
   const u=req.user;
-  allow(u,'faculty');
-  const b=z.object({entry_id:id,unit_id:id,class_date:date,method:z.string().trim().min(1).max(100),assignment:z.string().max(1000),remarks}).parse(req.body);
-  const [entry]=await rows(`SELECT e.section_id,p.day FROM entries e JOIN generations g ON g.id=e.generation_id JOIN periods p ON p.id=e.period_id
-    JOIN requirements q ON q.id=e.requirement_id JOIN syllabus sy ON sy.subject_id=q.subject_id LEFT JOIN affected a ON a.entry_id=e.id AND a.class_date=?
-    WHERE e.id=? AND sy.id=? AND (a.id IS NULL OR NOT a.cancelled) AND COALESCE(a.substitute_id, e.faculty_id)=?
-    AND (a.id IS NULL OR a.substitute_id IS NOT NULL) AND g.status IN ('published','archived')`,[b.class_date,b.entry_id,b.unit_id,u.id]);
-  if(!entry||entry.day!==(new Date(b.class_date+'T00:00:00Z').getUTCDay()||7)) throw new HttpError(422,'Choose an assigned period on that date and a topic from its syllabus.');
-  const result=await write('INSERT INTO activities(entry_id,faculty_id,unit_id,class_date,method,assignment,remarks,stage) VALUES(?,?,?,?,?,?,?,\'approved\')',[b.entry_id,u.id,b.unit_id,b.class_date,b.method,b.assignment,b.remarks]);
-  await notify([u.id],'Work Done','activity:'+result.insertId+':approved','Your Work Done is approved.');
-  res.status(201).json({id:result.insertId});
+  allow(u,'cr');
+  try {
+  const b=z.object({entry_id:id,unit_id:id,class_date:z.string(),method:z.string().trim().min(1).max(100),assignment:z.string().max(1000),remarks:z.string().default(''),latitude:z.number().optional(),longitude:z.number().optional()}).parse(req.body);
+  const classDateStr=String(b.class_date);
+  const [entry]=await rows(`SELECT e.id,e.section_id,e.faculty_id,e.room_id,af.substitute_id,s.department_id,s.year_id,s.semester,s.name section_name
+    FROM entries e JOIN sections s ON s.id=e.section_id JOIN generations g ON g.id=e.generation_id
+    JOIN periods p ON p.id=e.period_id JOIN requirements q ON q.id=e.requirement_id JOIN syllabus sy ON sy.id=? AND sy.subject_id=q.subject_id
+    LEFT JOIN affected af ON af.entry_id=e.id AND af.class_date=? AND NOT af.cancelled
+    WHERE e.id=? AND g.status IN ('published','archived')`,[b.unit_id,classDateStr,b.entry_id]);
+  if(!entry) throw new HttpError(422,'Invalid entry, date, or syllabus topic.');
+  const classDay=(new Date(classDateStr+'T00:00:00Z').getUTCDay()||7);
+  const [period]=await rows('SELECT day FROM periods WHERE id=(SELECT period_id FROM entries WHERE id=?)',[b.entry_id]);
+  if(!period||period.day!==classDay) throw new HttpError(422,'Choose an assigned period on that date.');
+  let locationOk=true;
+  if(entry.room_id&&b.latitude!==undefined&&b.longitude!==undefined){
+    const [room]=await rows('SELECT latitude,longitude FROM rooms WHERE id=?',[entry.room_id]);
+    if(room&&room.latitude&&room.longitude){
+      const dist=haversine(Number(b.latitude),Number(b.longitude),Number(room.latitude),Number(room.longitude));
+      locationOk=dist<=0.05;
+    }
+  }
+  const responsibleUser=entry.substitute_id??entry.faculty_id;
+  const result=await write('INSERT INTO activities(entry_id,faculty_id,unit_id,class_date,method,assignment,remarks,latitude,longitude,location_verified,stage) VALUES(?,?,?,?,?,?,?,?,?,?,\'faculty\')',[b.entry_id,responsibleUser,b.unit_id,classDateStr,b.method,b.assignment,b.remarks??null,b.latitude??null,b.longitude??null,locationOk]);
+  await notify([responsibleUser],'Work Done','activity:'+result.insertId+':faculty',`CR submitted Work Done for ${entry.section_name} on ${classDateStr}. Awaiting your approval.`);
+  res.status(201).json({id:result.insertId,locationVerified:locationOk});
+  } catch(e:any){console.error('ACTIVITY CREATE ERROR',e);res.status(500).json({message:e.message??String(e)});}
 });
 academic.post('/activities/:id/decision',async(req,res)=>{
   const u=req.user;
-  allow(u,'admin','hod','coordinator','teacher','faculty','cr','student');
+  allow(u,'admin','hod','coordinator','teacher','faculty','cr');
   const activity=id.parse(req.params.id);
-  const [a]=await rows('SELECT a.*,e.section_id FROM activities a JOIN entries e ON e.id=a.entry_id WHERE a.id=?',[activity]);
+  const b=z.object({approve:z.boolean(),remarks}).parse(req.body);
+  const [a]=await rows(`SELECT a.*,e.section_id,e.faculty_id,e.room_id,af.substitute_id,s.department_id,s.year_id,s.semester,s.name section_name
+    FROM activities a JOIN entries e ON e.id=a.entry_id JOIN sections s ON s.id=e.section_id
+    LEFT JOIN affected af ON af.entry_id=e.id AND af.class_date=a.class_date AND NOT af.cancelled
+    WHERE a.id=?`,[activity]);
   if(!a) throw new HttpError(404,'Activity unavailable.');
-  res.json({stage:a.stage});
+  // Determine who can approve based on current stage
+  let canApprove=false;
+  let nextStage:string;
+  const stages:Record<string,string>={faculty:'teacher',teacher:'coordinator',coordinator:'hod',hod:'approved'};
+  if(a.stage==='faculty'){
+    const approverId=a.substitute_id??a.faculty_id;
+    canApprove=u.id===approverId||u.role==='admin';
+    nextStage=stages.faculty;
+  }else if(a.stage==='teacher'){
+    const [teacher]=await rows('SELECT id FROM users WHERE role=\'teacher\' AND section_id=? AND active=TRUE AND id=? LIMIT 1',[a.section_id,u.id]);
+    canApprove=!!teacher||u.role==='admin';
+    nextStage=stages.teacher;
+  }else if(a.stage==='coordinator'){
+    const [coord]=await rows('SELECT id FROM users WHERE role=\'coordinator\' AND department_id=? AND section_id=? AND active=TRUE AND id=? LIMIT 1',[a.department_id,a.section_id,u.id]);
+    canApprove=!!coord||u.role==='admin';
+    nextStage=stages.coordinator;
+  }else if(a.stage==='hod'){
+    canApprove=(u.role==='hod'&&u.department_id===a.department_id)||u.role==='admin';
+    nextStage=stages.hod;
+  }else{
+    throw new HttpError(409,'This activity has already been decided.');
+  }
+  if(!canApprove) throw new HttpError(403,'You are not authorized to approve this activity at this stage.');
+  const finalStage=b.approve?nextStage:'rejected';
+  await transaction(async db=>{
+    await write('INSERT INTO approvals(activity_id,user_id,stage,decision,remarks) VALUES(?,?,?,?,?)',[activity,u.id,a.stage,b.approve,b.remarks??null],db);
+    await write('UPDATE activities SET stage=?,location_verified=CASE WHEN stage=\'faculty\' THEN location_verified ELSE location_verified END WHERE id=?',[finalStage,activity],db);
+    await audit(u,'activity '+finalStage,activity,db);
+  });
+  // Notify next approver(s)
+  let notifyIds:number[]=[a.faculty_id];
+  if(b.approve&&nextStage==='teacher'){
+    const teachers=await rows('SELECT id FROM users WHERE role=\'teacher\' AND section_id=? AND active=TRUE',[a.section_id]);
+    notifyIds=teachers.map(t=>t.id);
+  }else if(b.approve&&nextStage==='coordinator'){
+    const coords=await rows('SELECT id FROM users WHERE role=\'coordinator\' AND department_id=? AND section_id=? AND active=TRUE',[a.department_id,a.section_id]);
+    notifyIds=coords.map(c=>c.id);
+  }else if(b.approve&&nextStage==='hod'){
+    const hods=await rows('SELECT id FROM users WHERE role=\'hod\' AND department_id=? AND active=TRUE',[a.department_id]);
+    notifyIds=hods.map(h=>h.id);
+  }
+  await notify(notifyIds,'Work Done','activity:'+activity+':'+nextStage,`Work Done #${activity} moved to ${nextStage}.${b.remarks?' Remarks: '+b.remarks:''}`);
+  res.json({stage:finalStage});
 });
+function haversine(lat1:number,lon1:number,lat2:number,lon2:number):number{
+  const R=6371;
+  const toRad=(x:number)=>x*Math.PI/180;
+  const dLat=toRad(lat2-lat1);const dLon=toRad(lon2-lon1);
+  const a=Math.sin(dLat/2)**2+Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
 academic.get('/progress',async(req,res)=>{
   const [filter,args]=scope(req.user);
   res.json(await rows(`SELECT q.id,s.name section,s.semester,d.code department,sub.code,sub.name subject,

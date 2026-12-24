@@ -77,7 +77,7 @@ export async function timetableWorkbook(model:ReturnType<typeof makeSheet>){
     line.height=Math.min(390,Math.max(30,...day.cells.map(c=>c.sessions.length*60)));
     day.cells.forEach((cell,i)=>{
       const target=line.getCell(i+2);
-      target.value=cell.sessions.length?cell.sessions.map(s=>s.code+(s.kind==='lab'?' · LAB':'')+'\n'+s.displayFaculty+'\n'+s.department+' '+s.semester+s.section+' · '+s.room).join('\n\n'):cell.state==='break'?'BREAK':'—';
+      target.value=cell.sessions.length?cell.sessions.map(s=>s.code+(s.kind==='lab'?' · LAB':'')+'\n'+s.displayFaculty+'\n'+s.department+' '+s.semester+s.section+' · '+s.room).join('\n\n'):cell.state==='break'?'BREAK':cell.state==='free'?(i%2===0?'Placement Mentoring':'Library'):'—';
       fill(target,cell.state==='break'?'FADDAA':cell.sessions.length===1?cell.sessions[0].color:cell.sessions.length?'DFEAF4':'F7F9FC');
     });
     line.eachCell(c=>{c.alignment={wrapText:true,vertical:'middle',horizontal:'center'};c.border={bottom:{style:'thin',color:{argb:'FFCCD7E3'}},right:{style:'thin',color:{argb:'FFCCD7E3'}}};});

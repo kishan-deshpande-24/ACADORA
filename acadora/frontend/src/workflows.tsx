@@ -59,23 +59,59 @@ export function Activities({user}:{user:User}){
   const [entry,setEntry]=useState('');
   const [review,setReview]=useState<Review|null>(null);
   const [detail,setDetail]=useState<RecordRow|null>(null);
+  const [loc,setLoc]=useState<{lat:number;lng:number}|null>(null);
+  const [locErr,setLocErr]=useState<string|null>(null);
   const sessions=useData('/timetable?date='+date,create&&!!date);
   const syllabus=useData('/catalog/syllabus',create);
   const session=sessions.data?.find(r=>String(r.id)===entry);
   const periods=opts(sessions.data?.filter(r=>!r.change||r.change.substitute_id===user.id&&!r.change.cancelled),r=>r.start_time.slice(0,5)+' · '+r.subject+' · '+r.department+' '+r.section);
-  return <><Heading eyebrow="Academic delivery" title="Work Done" description="Track period-wise teaching activities through the approval chain." actions={user.role==='faculty'&&<button className="primary" onClick={()=>setCreate(true)}><Plus size={16}/> Record work</button>}/>
-    <State query={query}><Table data={query.data??[]} columns={['class_date','start_time','faculty','subject','section','topic',['stage','Review stage',r=><Badge value={r.stage}/>]]} actions={r=><><button onClick={()=>setDetail(r)}>Details</button>{r.stage===user.role&&['cr','teacher','coordinator','hod'].includes(user.role)&&<ReviewActions id={r.id} choose={setReview}/>}</>}/></State>
-    {create&&<Modal title="Record period work" close={()=>setCreate(false)}>
+  const canSubmit=user.role==='cr';
+  const pendingForMe=query.data?.filter(r=>{
+    if(user.role==='faculty')return r.stage==='faculty'&&(r.faculty_id===user.id||r.substitute_id===user.id);
+    if(user.role==='teacher')return r.stage==='teacher';
+    if(user.role==='coordinator')return r.stage==='coordinator';
+    if(user.role==='hod')return r.stage==='hod';
+    return false;
+  })??[];
+  const locBadge=(r:RecordRow)=>{
+    if(r.location_verified)return <span style={{color:'#256148'}}>✓ Verified</span>;
+    if(r.latitude)return <span style={{color:'#a24242'}}>✗ Outside range</span>;
+    return <span>—</span>;
+  };
+  const stageActions=(r:RecordRow)=>(
+    <>
+      <button onClick={()=>setDetail(r)}>Details</button>
+      {r.stage==='faculty'&&user.role==='faculty'&&<ReviewActions id={r.id} choose={setReview}/>}
+      {r.stage==='teacher'&&user.role==='teacher'&&<ReviewActions id={r.id} choose={setReview}/>}
+      {r.stage==='coordinator'&&user.role==='coordinator'&&<ReviewActions id={r.id} choose={setReview}/>}
+      {r.stage==='hod'&&user.role==='hod'&&<ReviewActions id={r.id} choose={setReview}/>}
+    </>
+  );
+  return <><Heading eyebrow="Academic delivery" title="Work Done" description="CR submits after each class → Faculty → Class Teacher → Year Coordinator → HOD approval chain." actions={canSubmit&&<button className="primary" onClick={()=>{setLoc(null);setLocErr(null);setCreate(true)}}><Plus size={16}/> Submit Work Done</button>}/>
+    <div className="filterbar"><span>{pendingForMe.length} pending your approval</span></div>
+    <State query={query}><Table data={query.data??[]} columns={['class_date','start_time','faculty','subject','section','topic',['stage','Stage',r=><Badge value={r.stage}/>],['loc','Location',locBadge]]} actions={stageActions}/></State>
+    {create&&<Modal title="Submit Work Done (CR)" close={()=>setCreate(false)}>
       <div className="form preform"><label>Date<input type="date" value={date} onChange={e=>{setDate(e.target.value);setEntry('');}}/></label>
       <label>Assigned period<select value={entry} onChange={e=>setEntry(e.target.value)}><option value="">Select period</option>{periods.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label></div>
       {date&&<State query={sessions}>{!periods.length&&<Empty message="No assigned sessions on this date."/>}</State>}
-      {session&&<Form key={entry} busy={save.isPending} button="Submit to class representative" fields={[
+      {session&&<div style={{marginTop:12}}><button className="primary" onClick={()=>{
+        if(!navigator.geolocation){setLocErr('Geolocation not supported by your browser.');return;}
+        setLocErr(null);
+        navigator.geolocation.getCurrentPosition(pos=>{
+          setLoc({lat:pos.coords.latitude,lng:pos.coords.longitude});
+        },err=>{setLocErr(err.message||'Location access denied.');}, {enableHighAccuracy:true, timeout:10000});
+      }} style={{background:'#fff',border:'1px solid var(--line)',color:'var(--navy)',padding:'8px 12px',borderRadius:'9px',cursor:'pointer'}}><span>📍</span> Use current location</button>
+      {loc&&<p style={{fontSize:'.8rem',color:'#256148',marginTop:6}}>Location captured: {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}</p>}
+      {locErr&&<p style={{fontSize:'.8rem',color:'#a24242',marginTop:6}}>{locErr}</p>}</div>}
+      {session&&loc&&<Form key={entry} busy={save.isPending} button="Submit to faculty" fields={[
         {key:'unit_id',label:'Syllabus topic',options:opts(syllabus.data?.filter(r=>r.subject_id===session.subject_id),r=>r.topic)},
         {key:'method',label:'Teaching method'},{key:'assignment',label:'Assignment or activity',type:'textarea',required:false,max:1000},note,
-      ]} onSubmit={data=>save.mutate({path:'/activities',data:{...data,entry_id:entry,class_date:date}},{onSuccess:()=>{setCreate(false);setEntry('');}})}/>}
+      ]} onSubmit={data=>save.mutate({path:'/activities',data:{...data,entry_id:entry,class_date:date,latitude:loc.lat,longitude:loc.lng}},{onSuccess:()=>{setCreate(false);setEntry('');setLoc(null);}})}/>}
     </Modal>}
     {review&&<ReviewModal review={review} path="/activities" close={()=>setReview(null)}/>}
-    {detail&&<Modal title={detail.topic} close={()=>setDetail(null)}><div className="details"><p><strong>Teaching method</strong>{detail.method}</p><p><strong>Assignment</strong>{detail.assignment||'—'}</p><p><strong>Remarks</strong>{detail.remarks||'—'}</p><h3>Approval history</h3>{detail.history?.length?detail.history.map((h:RecordRow,i:number)=><p key={i}><strong>{h.reviewer} · {title(h.stage)}</strong>{h.decision?'Approved':'Rejected'}{h.remarks?' · '+h.remarks:''}</p>):<p>Awaiting the first review.</p>}</div></Modal>}
+    {detail&&<Modal title={detail.topic} close={()=>setDetail(null)}><div className="details"><p><strong>Section</strong>{detail.section}</p><p><strong>Date</strong>{detail.class_date}</p><p><strong>Time</strong>{detail.start_time}</p><p><strong>Teaching method</strong>{detail.method}</p><p><strong>Assignment</strong>{detail.assignment||'—'}</p><p><strong>Remarks</strong>{detail.remarks||'—'}</p>
+      {detail.latitude&&<p><strong>Location</strong>{detail.latitude.toFixed(6)}, {detail.longitude.toFixed(6)} · {detail.location_verified?'✓ Within 50m':'✗ Outside 50m range'}</p>}
+      <h3>Approval history</h3>{detail.history?.length?detail.history.map((h:RecordRow,i:number)=><p key={i}><strong>{h.reviewer} · {title(h.stage)}</strong>{h.decision?'Approved':'Rejected'}{h.remarks?' · '+h.remarks:''}</p>):<p>Awaiting first approval.</p>}</div></Modal>}
   </>;
 }
 export function Progress(){

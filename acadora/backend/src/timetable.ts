@@ -46,6 +46,7 @@ timetable.get('/versions',async(req,res)=>{
 timetable.post('/generate',async(req,res)=>{
   allow(req.user,'admin');
   const generated=await transaction(async db=>{
+    await write("UPDATE generations SET status='archived' WHERE status='draft'",[],db);
     const result=await solve(db);
     const generation=await write('INSERT INTO generations () VALUES ()',[],db);
     for(const e of result.entries) await write('INSERT INTO entries(generation_id,'+fields+') VALUES(?,?,?,?,?,?,?)',[generation.insertId,e.requirement_id,e.section_id,e.faculty_id,e.period_id,e.room_id,e.kind],db);
@@ -70,7 +71,7 @@ timetable.patch('/entry/:id',async(req,res)=>{
   res.json({id:entryId});
 });
 timetable.post('/versions/:id/:decision',async(req,res)=>{
-  allow(req.user,'admin');
+  allow(req.user,'admin','hod');
   const version=id.parse(req.params.id);
   const decision=z.enum(['review','publish','return']).parse(req.params.decision);
   const required={review:'draft',publish:'review',return:'review'}[decision];
@@ -79,10 +80,13 @@ timetable.post('/versions/:id/:decision',async(req,res)=>{
     await rows('SELECT id FROM generations ORDER BY id FOR UPDATE',[],db);
     const [record]=await rows('SELECT status FROM generations WHERE id=?',[version],db);
     if(record?.status!==required) throw new HttpError(409,'The timetable version is unavailable or has already changed.');
+    if(decision==='review' && req.user.role!=='admin') throw new HttpError(403,'Only admin can submit for review.');
     if(decision==='publish'){
+      if(req.user.role!=='hod') throw new HttpError(403,'Only HOD can approve and publish the timetable.');
       await solve(db,await rows('SELECT '+fields+' FROM entries WHERE generation_id=?',[version],db));
       await write("UPDATE generations SET status='archived' WHERE status='published'",[],db);
     }
+    if(decision==='return' && req.user.role!=='admin') throw new HttpError(403,'Only admin can return to draft.');
     await write('UPDATE generations SET status=? WHERE id=?',[status,version],db);
     await write('INSERT INTO audit_logs(user_id,action,entity_id) VALUES(?,?,?)',[req.user.id,'timetable '+decision,version],db);
     if(decision!=='publish') return [];
@@ -91,7 +95,7 @@ timetable.post('/versions/:id/:decision',async(req,res)=>{
   if(recipients.length){
     const sections=[...new Set(recipients.map(r=>Number(r.section_id)))];
     const people=(await Promise.all(sections.map(s=>audience(s)))).flat();
-    await notify([...people,...recipients.map(r=>r.faculty_id)],'Timetable','publish:'+version,'Timetable version '+version+' is published.');
+    await notify([...people,...recipients.map(r=>r.faculty_id)],'Timetable','publish:'+version,'Timetable version '+version+' is approved and published.');
   }
   res.json({id:version,status});
 });

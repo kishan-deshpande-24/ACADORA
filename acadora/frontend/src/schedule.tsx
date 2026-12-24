@@ -46,9 +46,10 @@ export function Schedule({user}:{user:User}){
       <input aria-label="Search timetable" placeholder="Find a subject or room…" maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/>
       {!!versions.data?.length&&<select aria-label="Compare version" value={compare} onChange={e=>setCompare(e.target.value)}><option value="">Compare version</option>{versions.data.map(v=><option key={v.id} value={v.id}>Version {v.id} · {v.status}</option>)}</select>}
     </div></section>
-    {admin&&selected&&<div className="panel version"><div><strong>Version {selected.id}</strong> <Badge value={selected.status}/></div><div className="actions">
-      {selected.status==='draft'&&<button disabled={save.isPending} onClick={()=>save.mutate({path:'/timetable/versions/'+selected.id+'/review'})}>Submit for review</button>}
-      {selected.status==='review'&&<><button disabled={save.isPending} onClick={()=>save.mutate({path:'/timetable/versions/'+selected.id+'/return'})}>Return to draft</button><button className="primary" disabled={save.isPending} onClick={()=>save.mutate({path:'/timetable/versions/'+selected.id+'/publish'})}>Validate & publish</button></>}
+    {(admin||user.role==='hod')&&selected&&<div className="panel version"><div><strong>Version {selected.id}</strong> <Badge value={selected.status}/></div><div className="actions">
+      {selected.status==='draft'&&admin&&<button disabled={save.isPending} onClick={()=>save.mutate({path:'/timetable/versions/'+selected.id+'/review'})}>Submit for review</button>}
+      {selected.status==='review'&&admin&&<button disabled={save.isPending} onClick={()=>save.mutate({path:'/timetable/versions/'+selected.id+'/return'})}>Return to draft</button>}
+      {selected.status==='review'&&user.role==='hod'&&<button className="primary" disabled={save.isPending} onClick={()=>save.mutate({path:'/timetable/versions/'+selected.id+'/publish'})}>Approve & publish timetable</button>}
     </div></div>}
     <State query={query}><TimetableSheet sheet={query.data} edit={admin&&selected?.status==='draft'?setEdit:undefined}/></State>
     {!!compare&&<section className="sheet-comparison"><h2 className="section-title">Comparison · Version {compare}</h2><State query={other}>

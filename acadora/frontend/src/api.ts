@@ -4,7 +4,7 @@ import {useQuery,useQueryClient,useMutation} from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 
 export type Role='admin'|'hod'|'coordinator'|'teacher'|'faculty'|'cr'|'student';
-export type User={id:number;name:string;email:string;role:Role;department_id:number|null;section_id:number|null};
+export type User={id:number;name:string;email:string;role:Role;department_id:number|null;section_id:number|null;specialization:string|null;usn:string|null;date_of_birth:string|null;faculty_id:string|null;approved:boolean};
 export type RecordRow=Record<string,any>;
 export const roles:Record<Role,string>={admin:'Super Admin',hod:'Head of Department',coordinator:'Year Coordinator',teacher:'Class Teacher',faculty:'Faculty',cr:'Class Representative',student:'Student'};
 type Session={token:string|null;set:(token:string|null)=>void};
@@ -45,5 +45,11 @@ export async function download(path:string,name:string){
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(error){toast.error(errorMessage(error));}
 }
+export const loginStudent=(v:Record<string,unknown>)=>api.post('/auth/login/student',v).then(r=>r.data);
+export const loginFaculty=(v:Record<string,unknown>)=>api.post('/auth/login/faculty',v).then(r=>r.data);
+export const loginAdmin=(v:Record<string,unknown>)=>api.post('/auth/login/admin',v).then(r=>r.data);
+export const loginDepartments=()=>api.get('/login/departments').then(r=>r.data as {id:number;code:string;name:string}[]);
+export const loginSections=(department_id:number)=>api.get('/login/sections',{params:{department_id}}).then(r=>r.data as {id:number;name:string;semester:number;year_id:number}[]);
+export const loginSubjects=(department_id:number)=>api.get('/login/subjects',{params:{department_id}}).then(r=>r.data as {id:number;code:string;name:string;specialization:string}[]);
 export const days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 export const today=()=>new Date().toLocaleDateString('sv-SE');

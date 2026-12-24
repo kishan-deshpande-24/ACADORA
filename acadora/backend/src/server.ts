@@ -8,7 +8,7 @@ import {Server} from 'socket.io';
 import {z,ZodError} from 'zod';
 import bcrypt from 'bcryptjs';
 import {authenticate,identify,tokenFor,allow} from './auth.js';
-import {config,HttpError,pool,rows,write,transaction} from './db.js';
+import {ensureIdentityColumns,config,HttpError,pool,rows,write,transaction} from './db.js';
 import {catalog} from './catalog.js';
 import {academic} from './academic.js';
 import {dashboard,timetable,id} from './timetable.js';
@@ -42,6 +42,39 @@ app.post('/api/auth/login',authLimits,async(req,res)=>{
   const token=tokenFor(user.id);
   res.json({token,user:await identify(token)});
 });
+const numId=z.coerce.number().int().positive();
+const staffRoles=['hod','coordinator','teacher','faculty','cr'] as const;
+app.post('/api/auth/login/student',authLimits,async(req,res)=>{
+  const input=z.object({usn:z.string().trim().min(1).max(20),date_of_birth:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),department_id:numId.nullable().optional(),section_id:numId.nullable().optional(),semester:numId.nullable().optional()}).parse(req.body);
+  const [user]=await rows<{id:number;usn:string;date_of_birth:string;role:string;department_id:number|null;section_id:number|null;approved:boolean;active:boolean}>('SELECT id,usn,date_of_birth,role,department_id,section_id,approved,active FROM users WHERE usn=? AND role=\'student\'',[input.usn]);
+  if(!user||!user.active||user.date_of_birth!==input.date_of_birth) throw new HttpError(401,'USN or date of birth is incorrect.');
+  if(input.department_id&&user.department_id!==input.department_id) throw new HttpError(401,'Department does not match this USN.');
+  if(input.section_id&&user.section_id!==input.section_id) throw new HttpError(401,'Section does not match this USN.');
+  if(input.semester){const [section]=await rows<{semester:number}>('SELECT semester FROM sections WHERE id=?',[user.section_id]);if(!section||section.semester!==input.semester) throw new HttpError(401,'Semester does not match this USN.');}
+  if(!user.approved) throw new HttpError(403,'Your account awaits approval by your class teacher.');
+  const token=tokenFor(user.id);
+  res.json({token,user:await identify(token)});
+});
+app.post('/api/auth/login/faculty',authLimits,async(req,res)=>{
+  const input=z.object({faculty_id:z.string().trim().min(1).max(24),department_id:numId,role:z.enum(staffRoles),specialization:z.string().trim().max(80).nullable().optional()}).parse(req.body);
+  const [user]=await rows<{id:number;role:string;department_id:number;specialization:string|null;faculty_id:string;approved:boolean;active:boolean}>('SELECT id,role,department_id,specialization,faculty_id,approved,active FROM users WHERE faculty_id=? AND department_id=? AND active AND role IN (\'hod\',\'coordinator\',\'teacher\',\'faculty\',\'cr\')',[input.faculty_id,input.department_id]);
+  if(!user||user.role!==input.role) throw new HttpError(401,'Faculty ID, department or role is incorrect.');
+  if(input.specialization&&user.specialization!==input.specialization) throw new HttpError(401,'Specialization does not match this faculty ID.');
+  if(!user.approved) throw new HttpError(403,'Your account awaits approval by the super admin.');
+  const token=tokenFor(user.id);
+  res.json({token,user:await identify(token)});
+});
+app.post('/api/auth/login/admin',authLimits,async(req,res)=>{
+  const input=z.object({admin_id:z.string().trim().min(1).max(24),password:z.string().min(1).max(64)}).parse(req.body);
+  const [user]=await rows<{id:number;password_hash:string;active:boolean;approved:boolean;faculty_id:string}>('SELECT id,password_hash,active,approved,faculty_id FROM users WHERE faculty_id=? AND role=\'admin\'',[input.admin_id]);
+  const passwordMatches=await bcrypt.compare(input.password,user?.password_hash??'$2b$12$3Kjqu.8LNoTwKZKTkTBKEeqvFPe5/lnkRGjSpkORcBr/U7qdnlyHy');
+  if(!user||!user.active||!passwordMatches) throw new HttpError(401,'Admin ID or password is incorrect.');
+  if(!user.approved) throw new HttpError(403,'Your account awaits approval by the super admin.');
+  const token=tokenFor(user.id);
+  res.json({token,user:await identify(token)});
+});
+app.get('/api/login/sections',async(req,res)=>{const d=numId.parse(req.query.department_id);res.json(await rows('SELECT id,name,semester,year_id FROM sections WHERE department_id=? ORDER BY semester,name',[d]));});
+app.get('/api/login/subjects',async(req,res)=>{const d=numId.parse(req.query.department_id);res.json(await rows('SELECT id,code,name,specialization FROM subjects WHERE department_id=? OR handling_id=? ORDER BY code',[d,d]));});
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 app.post('/api/auth/forgot',authLimits,async(req,res)=>{
   const {email}=z.object({email:z.email().max(254)}).parse(req.body);
@@ -67,6 +100,15 @@ app.post('/api/auth/reset',authLimits,async(req,res)=>{
   res.json({message:'Password updated.'});
 });
 app.use('/api',authenticate);
+app.get('/api/approvals/faculty',async(req,res)=>{allow(req.user,'admin');res.json(await rows('SELECT id,name,email,role,department_id,specialization,faculty_id FROM users WHERE approved=0 AND role IN (\'hod\',\'coordinator\',\'teacher\',\'faculty\',\'cr\') ORDER BY id'));});
+app.get('/api/approvals/students',async(req,res)=>{allow(req.user,'teacher');res.json(await rows('SELECT id,name,email,usn,department_id,section_id FROM users WHERE approved=0 AND role=\'student\' AND section_id=? ORDER BY name',[req.user.section_id]));});
+app.post('/api/approvals/:kind/:userId',async(req,res)=>{
+  const userId=numId.parse(req.params.userId);
+  if(req.params.kind==='faculty'){allow(req.user,'admin');await write('UPDATE users SET approved=1,approved_by=? WHERE id=? AND approved=0 AND role IN (\'hod\',\'coordinator\',\'teacher\',\'faculty\',\'cr\')',[req.user.id,userId]);}
+  else if(req.params.kind==='student'){allow(req.user,'teacher');await write('UPDATE users SET approved=1,approved_by=? WHERE id=? AND approved=0 AND role=\'student\' AND section_id=?',[req.user.id,userId,req.user.section_id]);}
+  else throw new HttpError(404,'Approval type unavailable.');
+  res.json({ok:true});
+});
 app.get('/api/auth/me',(req,res)=>{res.json(req.user);});
 app.patch('/api/auth/me',async(req,res)=>{
   const {name}=z.object({name:z.string().trim().min(1).max(120)}).parse(req.body);
@@ -105,6 +147,7 @@ app.use((error:any,_req:express.Request,res:express.Response,_next:express.NextF
   res.status(500).json({message:'Something went wrong while processing the request.'});
 });
 try {
+  await ensureIdentityColumns();
   await pool.query('SELECT COUNT(*) FROM users');
   server.listen(config.PORT,'127.0.0.1',()=>console.log('ACADORA API listening on '+config.PORT));
 } catch {

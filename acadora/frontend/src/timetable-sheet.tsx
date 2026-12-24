@@ -24,7 +24,7 @@ export function TimetableSheet({sheet,edit}:{sheet:Sheet|null|undefined;edit?:(r
           <strong>{s.code}{s.kind==='lab'&&<span className="sheet-lab">Lab</span>}</strong>
           <span>{s.displayFaculty}</span><span>{s.department} {s.semester}{s.section} · {s.room}</span>
           {edit&&<button onClick={()=>edit(s)}>Edit period</button>}
-        </div>):<span aria-label={cell.state==='free'?'Free period':'No period'}>—</span>}
+        </div>):cell.state==='free'?<span style={{color:'#9aa7bd',fontSize:'.75rem'}}>{i%2===0?'Placement Mentoring':'Library'}</span>:<span aria-label={cell.state==='free'?'Free period':'No period'}>—</span>}
       </td>)}</tr>)}</tbody>
     </table></div>
     {sheet.subjects.length>0&&<div className="sheet-key sheet-scroll"><h3>Subject &amp; faculty key</h3><table aria-label="Subject and faculty key"><thead><tr>{['Code','Subject','Faculty','Type'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>

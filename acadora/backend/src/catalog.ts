@@ -24,15 +24,19 @@ catalog.get('/users',async(req,res)=>{
   const u=req.user;
   allow(u,'admin','hod','coordinator','teacher');
   const [filter,args]=u.role==='admin'?['TRUE',[]]:u.role==='hod'?['department_id=?',[u.department_id]]:u.role==='coordinator'?["role='student' AND section_id IN (SELECT id FROM sections WHERE department_id=? AND (year_id,semester) IN (SELECT year_id,semester FROM sections WHERE id=?))",[u.department_id,u.section_id]]:["role='student' AND section_id=?",[u.section_id]];
-  res.json(await rows('SELECT id,name,email,role,department_id,section_id,specialization,workload_limit,active FROM users WHERE '+filter+' ORDER BY name',args));
+  res.json(await rows('SELECT id,name,email,role,department_id,section_id,specialization,usn,date_of_birth,faculty_id,approved,approved_by,workload_limit,active FROM users WHERE '+filter+' ORDER BY name',args));
 });
-const person=z.object({name:short,email:z.email().max(254),role:z.enum(roles),department_id:id.nullable(),section_id:id.nullable(),specialization:short.max(80).nullable(),workload_limit:count.max(60),active:flag,password:z.string().min(10).max(64).optional()});
+const person=z.object({name:short,email:z.email().max(254),role:z.enum(roles),department_id:id.nullable().optional(),section_id:id.nullable().optional(),specialization:short.max(80).nullable().optional(),usn:z.string().trim().max(20).nullable().optional(),date_of_birth:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),faculty_id:z.string().trim().max(24).nullable().optional(),workload_limit:count.max(60).optional(),active:flag.optional(),password:z.string().min(10).max(64).optional()});
 catalog.post('/users',async(req,res)=>{
   allow(req.user,'admin','hod');
   const {password,...body}=person.parse(req.body);
-  await validatePerson(req.user,body);
+  const input={...body,workload_limit:body.workload_limit??18,active:body.active??true};
+  await validatePerson(req.user,input);
   if(!password) throw new HttpError(422,'A password of at least 10 characters is required.');
-  const result=await write('INSERT INTO users(name,email,role,department_id,section_id,specialization,workload_limit,active,password_hash) VALUES(?,?,?,?,?,?,?,?,?)',[...Object.values(body),await bcrypt.hash(password,12)]);
+  if(input.role==='student'&&(!input.usn||!input.date_of_birth)) throw new HttpError(422,'Students need a USN and date of birth.');
+  if(input.role!=='student'&&!input.faculty_id) throw new HttpError(422,'Faculty/staff need a faculty ID.');
+  const approved=input.role==='admin'?1:0;
+  const result=await write('INSERT INTO users(name,email,role,department_id,section_id,specialization,usn,date_of_birth,faculty_id,workload_limit,active,approved,password_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[input.name,input.email,input.role,input.department_id??null,input.section_id??null,input.specialization??null,input.usn??null,input.date_of_birth??null,input.faculty_id??null,input.workload_limit,input.active,approved,await bcrypt.hash(password,12)]);
   await write('INSERT INTO audit_logs(user_id,action,entity_id) VALUES(?,?,?)',[req.user.id,'user created',result.insertId]);
   res.status(201).json({id:result.insertId});
 });
@@ -45,13 +49,14 @@ async function validatePerson(user:Express.Request['user'],body:Omit<z.infer<typ
 catalog.put('/users/:id',async(req,res)=>{
   allow(req.user,'admin','hod');
   const userId=id.parse(req.params.id);
-  const [existing]=await rows('SELECT role,department_id FROM users WHERE id=?',[userId]);
+  const [existing]=await rows<any>('SELECT * FROM users WHERE id=?',[userId]);
   if(!existing) throw new HttpError(404,'User unavailable.');
   if(req.user.role==='hod'&&(existing.role!=='faculty'||existing.department_id!==req.user.department_id)) throw new HttpError(403,'This user is outside your scope.');
   const {password,...body}=person.parse(req.body);
-  await validatePerson(req.user,body);
-  if(userId===req.user.id&&(!body.active||body.role!==req.user.role)) throw new HttpError(422,'You cannot deactivate or change your own role.');
-  await write('UPDATE users SET name=?,email=?,role=?,department_id=?,section_id=?,specialization=?,workload_limit=?,active=?'+(password?',password_hash=?':'')+' WHERE id=?',[...Object.values(body),...(password?[await bcrypt.hash(password,12)]:[]),userId]);
+  const input={...existing,...body,workload_limit:body.workload_limit??existing.workload_limit,active:body.active??existing.active};
+  await validatePerson(req.user,input);
+  if(userId===req.user.id&&(!input.active||input.role!==req.user.role)) throw new HttpError(422,'You cannot deactivate or change your own role.');
+  await write('UPDATE users SET name=?,email=?,role=?,department_id=?,section_id=?,specialization=?,usn=?,date_of_birth=?,faculty_id=?,workload_limit=?,active=?'+(password?',password_hash=?':'')+' WHERE id=?',[input.name,input.email,input.role,input.department_id,input.section_id,input.specialization,input.usn,input.date_of_birth,input.faculty_id,input.workload_limit,input.active,...(password?[await bcrypt.hash(password,12)]:[]),userId]);
   res.json({id:userId});
 });
 catalog.get('/eligibility',async(req,res)=>{

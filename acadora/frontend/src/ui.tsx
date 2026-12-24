@@ -1,4 +1,4 @@
-import {useEffect,useId,useRef,type ReactNode} from 'react';
+import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {Inbox,TriangleAlert,X} from 'lucide-react';
 import {motion} from 'framer-motion';
 import {errorMessage,type RecordRow} from './api';
@@ -33,22 +33,26 @@ export function Modal({title,children,close}:{title:string;children:ReactNode;cl
 export type Option={value:string|number;label:string};
 export type Field={key:string;label:string;type?:string;required?:boolean;options?:Option[];default?:string|number|boolean;min?:number;max?:number};
 export function Form({fields,initial={},onSubmit,busy,button='Save changes'}:{fields:Field[];initial?:RecordRow;onSubmit:(value:RecordRow)=>void;busy:boolean;button?:string}){
+  const [showPassword,setShowPassword]=useState(false);
   return <form className="form" onSubmit={e=>{
     e.preventDefault();
     const form=new FormData(e.currentTarget);
     const result=Object.fromEntries(fields.map(f=>{
       const value=form.get(f.key);
-      return [f.key,f.type==='checkbox'?form.has(f.key):f.type==='number'?value===''?null:Number(value):f.type==='file'?value:String(value??'')];
+      const fieldType:string=f.type??'text';
+      return [f.key,fieldType==='checkbox'?form.has(f.key):fieldType==='number'?value===''?null:Number(value):fieldType==='file'?value:String(value??'')];
     }));
     onSubmit(result);
   }}>
     {fields.map(f=>{
       const value=initial[f.key]??f.default??'';
-      return <label key={f.key} className={f.type==='checkbox'?'check':''}>
-        {f.type==='checkbox'?<><input name={f.key} type="checkbox" defaultChecked={Boolean(value)}/>{f.label}</>:<>{f.label}{
+      const has=(t:string)=>f.type===t;
+      return <label key={f.key} className={has('checkbox')?'check':''}>
+        {has('checkbox')?<><input name={f.key} type="checkbox" defaultChecked={Boolean(value)}/>{f.label}</>:<>{f.label}{
           f.options?<select name={f.key} defaultValue={String(value)} required={f.required!==false}><option value="">Select {f.label.toLowerCase()}</option>{f.options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
-          f.type==='textarea'?<textarea name={f.key} defaultValue={String(value)} required={f.required!==false} maxLength={f.max??2000}/>:
-          <input name={f.key} type={f.type??'text'} defaultValue={f.type==='file'?undefined:String(value)} required={f.required!==false} min={f.min} max={f.type==='number'?f.max:undefined} maxLength={f.type!=='number'?f.max:undefined} step={f.type==='number'?'any':undefined} accept={f.type==='file'?'application/pdf':undefined}/>
+          has('textarea')?<textarea name={f.key} defaultValue={String(value)} required={f.required!==false} maxLength={f.max??2000}/>:
+          has('password')?<div style={{display:'flex',alignItems:'center',gap:6}}><input name={f.key} type={showPassword?'text':'password'} defaultValue={String(value)} required={f.required!==false} min={f.min} max={has('number')?f.max:undefined} maxLength={has('number')?f.max:undefined} step={has('number')?'any':undefined} accept={has('file')?'application/pdf':undefined} style={{flex:1}}/><button type="button" onClick={()=>setShowPassword(!showPassword)} style={{border:'1px solid var(--line)',background:'#fff',borderRadius:'6px',padding:'4px 8px',cursor:'pointer',fontSize:'.75rem'}}>{showPassword?'Hide':'Show'}</button></div>:
+          <input name={f.key} type={f.type??'text'} defaultValue={has('file')?undefined:String(value)} required={f.required!==false} min={f.min} max={has('number')?f.max:undefined} maxLength={has('number')?f.max:undefined} step={has('number')?'any':undefined} accept={has('file')?'application/pdf':undefined}/>
         }</>}
       </label>;
     })}

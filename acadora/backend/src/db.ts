@@ -15,6 +15,17 @@ export const config = z.object({
 }).parse(process.env);
 
 export const pool=mysql.createPool({host:config.DATABASE_HOST, port:config.DATABASE_PORT,user:config.DATABASE_USER,password:config.DATABASE_PASSWORD,database:config.DATABASE_NAME,dateStrings:true,timezone:'Z',connectionLimit:10});
+export async function ensureIdentityColumns() {
+  const [listed]=await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users'");
+  const existing=(listed as any[]).map(c=>c.COLUMN_NAME);
+  const have=new Set(existing);
+  const add=(name:string,definition:string)=>{if(!have.has(name)) return pool.execute('ALTER TABLE users ADD COLUMN '+definition);};
+  await add('usn','usn VARCHAR(20) NULL UNIQUE');
+  await add('date_of_birth','date_of_birth DATE NULL');
+  await add('faculty_id','faculty_id VARCHAR(24) NULL UNIQUE');
+  await add('approved','approved TINYINT(1) NOT NULL DEFAULT 1');
+  await add('approved_by','approved_by INT NULL');
+}
 export type DB=typeof pool|PoolConnection;
 export async function rows<T=any>(sql:string, args:any[]=[], db:DB=pool):Promise<T[]> {
   const [result]=await db.execute(sql,args);

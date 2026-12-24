@@ -3,9 +3,9 @@ import jwt from 'jsonwebtoken';
 import {config, HttpError, rows} from './db.js';
 
 export const roles=['admin','hod','coordinator','teacher','faculty','cr','student'] as const;
-export type User={id:number;name:string;email:string;role:typeof roles[number];department_id:number|null;section_id:number|null;specialization:string|null};
+export type User={id:number;name:string;email:string;role:typeof roles[number];department_id:number|null;section_id:number|null;specialization:string|null;usn:string|null;date_of_birth:string|null;faculty_id:string|null;approved:boolean};
 declare global { namespace Express { interface Request {user:User} } }
-const projection='id,name,email,role,department_id,section_id,specialization';
+const projection='id,name,email,role,department_id,section_id,specialization,usn,date_of_birth,faculty_id,approved';
 export async function identify(token:string):Promise<User> {
   let id:number;
   try {id=Number((jwt.verify(token,config.JWT_ACCESS_SECRET,{algorithms:['HS256'],issuer:'acadora'}) as jwt.JwtPayload).sub);}

@@ -1,9 +1,10 @@
 import {readFile} from 'node:fs/promises';
 import bcrypt from 'bcryptjs';
-import {pool,rows,write,transaction} from './db.js';
+import {ensureIdentityColumns,pool,rows,write,transaction} from './db.js';
 
 const sql=await readFile('database/schema.sql','utf8');
 try {
+  await ensureIdentityColumns();
   for(const statement of sql.split(';').map(s=>s.trim()).filter(Boolean)) await pool.query(statement);
   if(!process.argv.includes('--schema-only')){
     const password=process.env.DEMO_PASSWORD;
@@ -19,8 +20,11 @@ try {
       await write("INSERT IGNORE INTO sections(department_id,year_id,semester,name,size) VALUES(?,?,5,'A',40)",[cse.id,year.id],db);
       const [section]=await rows("SELECT id FROM sections WHERE department_id=? AND year_id=? AND semester=5 AND name='A'",[cse.id,year.id],db);
       const people=[['admin','Ananya Rao','admin',null],['hod','Dr. Meera Desai','hod',null],['coordinator','Nikhil Patil','coordinator',null],['teacher','Sneha Kulkarni','teacher',null],['faculty','Prof. Aditi Sharma','faculty','Computing'],['cover','Prof. Rohan Joshi','faculty','Computing'],['cr','Arjun Mehta','cr',null],['student','Ishita Naik','student',null]];
-      for(const [login,name,role,specialization] of people){
-        await write('INSERT IGNORE INTO users(name,email,password_hash,role,department_id,section_id,specialization) VALUES(?,?,?,?,?,?,?)',[name,login+'@acadora.example',hash,role,role==='admin'?null:cse.id,['coordinator','teacher','cr','student'].includes(String(role))?section.id:null,specialization],db);
+      for(const [index,[login,name,role,specialization]] of people.entries()){
+        const isStaff=role!=='student';
+        const usn=role==='student'?'USN'+String(2026+index).padStart(4,'0'):null;
+        const faculty_id=isStaff?'FAC'+String(100+index):null;
+        await write('INSERT IGNORE INTO users(name,email,password_hash,role,department_id,section_id,specialization,usn,date_of_birth,faculty_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,1)',[name,login+'@acadora.example',hash,role,role==='admin'?null:cse.id,['coordinator','teacher','cr','student'].includes(String(role))?section.id:null,specialization,usn,'2001-01-01',faculty_id],db);
       }
       for(const [name,kind,capacity] of [['CSE 204','theory',45],['West 106','theory',65],['Systems Lab','lab',42]]){
         await write('INSERT IGNORE INTO rooms(name,kind,capacity) VALUES(?,?,?)',[name,kind,capacity],db);

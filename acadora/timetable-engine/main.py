@@ -119,7 +119,7 @@ def solve(data: Input):
         objective.append(12 * excess)
     model.Minimize(sum(objective))
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = 12
+    solver.parameters.max_time_in_seconds = 60
     solver.parameters.num_search_workers = 4
     status = solver.Solve(model)
     if status == cp_model.UNKNOWN:

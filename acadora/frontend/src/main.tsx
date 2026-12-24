@@ -1,16 +1,13 @@
 import {useEffect,useState,type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter,Link,NavLink,Navigate,Route,Routes,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {QueryClient,QueryClientProvider,useQueryClient} from '@tanstack/react-query';
-import {useForm} from 'react-hook-form';
-import {zodResolver} from '@hookform/resolvers/zod';
-import {z} from 'zod';
+import {QueryClient,QueryClientProvider,useQueryClient,useMutation} from '@tanstack/react-query';
 import {MotionConfig,motion} from 'framer-motion';
 import {Toaster} from 'react-hot-toast';
 import {io} from 'socket.io-client';
 import {Activity,Bell,BookOpen,Building2,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronRight,ClipboardCheck,Clock3,GraduationCap,LayoutDashboard,LogOut,Menu,Megaphone,Search,Settings2,Shield,Users,UserRound,Workflow,X,type LucideIcon} from 'lucide-react';
 import {Bar,BarChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
-import {api,days,errorMessage,roles,useData,useSession,type RecordRow,type Role,type User} from './api';
+import {api,days,errorMessage,roles,useData,useSession,loginStudent,loginFaculty,loginAdmin,loginDepartments,loginSections,loginSubjects,type RecordRow,type Role,type User} from './api';
 import {Catalog,catalogLinks} from './catalog';
 import {Schedule} from './schedule';
 import {Reports} from './reports';
@@ -19,40 +16,117 @@ import {Badge,Empty,Form,Heading,Modal,State} from './ui';
 import './style.css';
 
 const client=new QueryClient({defaultOptions:{queries:{staleTime:20000,refetchOnWindowFocus:true}}});
-function Brand(){return <div className="brand"><img src="/favicon.svg" alt=""/><div><strong>ACADORA</strong><small>Academic workspace</small></div></div>;}
+function PortalBrand(){return <div className="brand"><img src="/college-logo.jpeg" alt="College logo"/><div><strong>ACADORA</strong><small>Academic workspace</small></div></div>;}
+function TextBrand(){return <div className="brand" style={{gap:8}}><strong>ACADORA</strong><small>Academic workspace</small></div>;}
 function Blueprint(){
   return <div className="blueprint" aria-hidden="true"><div className="blueprint-card"><div className="blueprint-stripe"><CalendarDays size={26}/><span/><span/></div><div className="blueprint-grid">{Array.from({length:20},(_,i)=><i key={i} className={[1,4,7,10,12,16,19].includes(i)?'occupied':''}/>)}</div></div><span className="blueprint-float"><GraduationCap size={34}/></span></div>;
 }
-const schema=z.object({email:z.email('Enter a valid email address.'),password:z.string().min(1,'Enter your password.')});
-function AuthPage({mode='login'}:{mode?:'login'|'forgot'|'reset'}){
+const staffRoles=['hod','coordinator','teacher','faculty','cr'] as const;
+const roleLabels:Record<string,string>={hod:'Head of Department',coordinator:'Year Coordinator',teacher:'Class Teacher',faculty:'Faculty',cr:'Class Representative'};
+function LoginShell({children,title,subtitle}:{children:ReactNode;title:string;subtitle:string}){
+  return <main className="auth-page"><section className="auth-art"><TextBrand/><div className="auth-pitch"><div className="eyebrow">Academic operations</div><h1>A clearer view of campus.</h1><p>Orchestrating smarter academic experiences.</p><Blueprint/></div><div className="auth-foot"><Building2 size={17}/> College timetable & academic activity management</div></section>
+    <div className="auth-main"><motion.div initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} className="auth-form">
+      <div className="mobile-brand"><TextBrand/></div><div className="eyebrow">ACADORA workspace</div>
+      <h2>{title}</h2><p>{subtitle}</p>
+      {children}
+    </motion.div></div>
+  </main>;
+}
+function AuthPage({mode='chooser'}:{mode?:'chooser'|'student'|'faculty'|'admin'|'forgot'|'reset'}={}){
   const session=useSession(),navigate=useNavigate(),cache=useQueryClient();
   const [params]=useSearchParams();
   const [message,setMessage]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
-  const form=useForm<z.infer<typeof schema>>({resolver:zodResolver(schema)});
-  if(session.token&&mode==='login')return <Navigate to="/" replace/>;
+  if(session.token&&mode!=='forgot'&&mode!=='reset')return <Navigate to="/" replace/>;
   async function recover(path:string,data:unknown){
     setError('');setBusy(true);
     try{setMessage((await api.post(path,data)).data.message);}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
-  return <main className="auth-page"><section className="auth-art"><Brand/><div className="auth-pitch"><div className="eyebrow">Academic operations</div><h1>A clearer view of campus.</h1><p>Orchestrating smarter academic experiences.</p><Blueprint/></div><div className="auth-foot"><Building2 size={17}/> College timetable & academic activity management</div></section>
-    <div className="auth-main"><motion.div initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} className="auth-form">
-      <div className="mobile-brand"><Brand/></div><div className="eyebrow">ACADORA workspace</div>
-      <h2>{mode==='login'?'Sign in':mode==='forgot'?'Forgot password':'Reset password'}</h2>
-      <p>{mode==='login'?'Enter your college account details to continue.':mode==='forgot'?'Request a password reset link for your account.':'Choose a new password of at least 10 characters.'}</p>
-      {error&&<div className="error" role="alert">{error}</div>}{message&&<div className="notice" role="status">{message}</div>}
-      {mode==='login'?<form className="form" onSubmit={form.handleSubmit(async values=>{
-        setError('');
-        try{const data=(await api.post('/auth/login',values)).data;cache.clear();session.set(data.token);cache.setQueryData(['/auth/me'],data.user);navigate('/',{replace:true});}
-        catch(e){setError(errorMessage(e));}
-      })}>
-        <label>Email address<input type="email" autoComplete="username" placeholder="name@college.edu" {...form.register('email')}/>{form.formState.errors.email&&<small role="alert">{form.formState.errors.email.message}</small>}</label>
-        <label>Password<input type="password" autoComplete="current-password" placeholder="Enter your password" {...form.register('password')}/>{form.formState.errors.password&&<small role="alert">{form.formState.errors.password.message}</small>}</label>
-        <Link to="/forgot" className="forgot">Forgot password?</Link><button className="primary" disabled={form.formState.isSubmitting}>{form.formState.isSubmitting?'Signing in…':'Sign in'}</button>
-      </form>:<><Form busy={busy} button={mode==='forgot'?'Send reset link':'Update password'} fields={mode==='forgot'?[{key:'email',type:'email',label:'Email address'}]:[{key:'password',type:'password',label:'New password',max:64}]} onSubmit={data=>void recover('/auth/'+mode,{...data,...(mode==='reset'?{token:params.get('token')}: {})})}/><Link to="/login" className="forgot">Back to sign in</Link></>}
-    </motion.div></div>
-  </main>;
+  if(mode==='chooser')return <LoginShell title="Sign in to ACADORA" subtitle="Choose your portal to continue.">
+    <div className="auth-role-choice">
+      <Link to="/login/admin" className="role-choice"><Shield size={22}/><strong>Super Admin portal</strong><small>Sign in with your admin ID and password.</small></Link>
+      <Link to="/login/faculty" className="role-choice"><Building2 size={22}/><strong>Faculty portal</strong><small>Sign in with your faculty ID and department.</small></Link>
+      <Link to="/login/student" className="role-choice"><GraduationCap size={22}/><strong>Student portal</strong><small>Sign in with your USN and date of birth.</small></Link>
+    </div>
+    <Link to="/forgot" className="forgot">Forgot password?</Link>
+  </LoginShell>;
+  if(mode==='student')return <StudentLogin/>;
+  if(mode==='faculty')return <FacultyLogin/>;
+  if(mode==='admin')return <AdminLogin/>;
+  return <LoginShell title={mode==='forgot'?'Forgot password':'Reset password'} subtitle={mode==='forgot'?'Request a password reset link for your account.':'Choose a new password of at least 10 characters.'}>
+    {error&&<div className="error" role="alert">{error}</div>}{message&&<div className="notice" role="status">{message}</div>}
+    <Form busy={busy} button={mode==='forgot'?'Send reset link':'Update password'} fields={mode==='forgot'?[{key:'email',type:'email',label:'Email address'}]:[{key:'password',type:'password',label:'New password',max:64}]} onSubmit={data=>void recover('/auth/'+mode,{...data,...(mode==='reset'?{token:params.get('token')}: {})})}/>
+    <Link to="/login" className="forgot">Back to sign in</Link>
+  </LoginShell>;
+}
+function StudentLogin(){
+  const session=useSession(),navigate=useNavigate(),cache=useQueryClient();
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [departments,setDepartments]=useState<{id:number;code:string;name:string}[]>([]);
+  const [sections,setSections]=useState<{id:number;name:string;semester:number}[]>([]);
+  const [form,setForm]=useState({usn:'',date_of_birth:'',department_id:'',section_id:'',semester:''});
+  useEffect(()=>{void loginDepartments().then(setDepartments).catch(()=>{});},[]);
+  useEffect(()=>{if(!form.department_id){setSections([]);return;}void loginSections(Number(form.department_id)).then(setSections).catch(()=>{});},[form.department_id]);
+  async function submit(e:React.FormEvent){e.preventDefault();setError('');setBusy(true);
+    try{const data=await loginStudent({usn:form.usn,date_of_birth:form.date_of_birth,department_id:form.department_id?Number(form.department_id):null,section_id:form.section_id?Number(form.section_id):null,semester:form.semester?Number(form.semester):null});cache.clear();session.set(data.token);cache.setQueryData(['/auth/me'],data.user);navigate('/',{replace:true});}
+    catch(err){setError(errorMessage(err));}finally{setBusy(false);}
+  }
+  return <LoginShell title="Student login" subtitle="Enter your USN, date of birth and section details.">
+    {error&&<div className="error" role="alert">{error}</div>}
+    <form className="form" onSubmit={submit}>
+      <label>USN<input value={form.usn} onChange={e=>setForm({...form,usn:e.target.value.toUpperCase()})} placeholder="USN" autoComplete="off"/></label>
+      <label>Date of birth<input type="date" value={form.date_of_birth} onChange={e=>setForm({...form,date_of_birth:e.target.value})}/></label>
+      <label>Department<select value={form.department_id} onChange={e=>setForm({...form,department_id:e.target.value,section_id:''})}><option value="">Select department</option>{departments.map(d=><option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}</select></label>
+      <label>Section<select value={form.section_id} onChange={e=>setForm({...form,section_id:e.target.value})}><option value="">Select section</option>{sections.map(s=><option key={s.id} value={s.id}>{s.name} (Sem {s.semester})</option>)}</select></label>
+      <label>Semester<input inputMode="numeric" value={form.semester} onChange={e=>setForm({...form,semester:e.target.value})} placeholder="Semester"/></label>
+      <Link to="/login" className="forgot">Back</Link>
+      <button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button>
+    </form>
+  </LoginShell>;
+}
+function FacultyLogin(){
+  const session=useSession(),navigate=useNavigate(),cache=useQueryClient();
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [departments,setDepartments]=useState<{id:number;code:string;name:string}[]>([]);
+  const [specializations,setSpecializations]=useState<string[]>([]);
+  const [form,setForm]=useState({faculty_id:'',department_id:'',role:'faculty' as string,specialization:''});
+  useEffect(()=>{void loginDepartments().then(setDepartments).catch(()=>{});},[]);
+  useEffect(()=>{if(!form.department_id){setSpecializations([]);return;}void loginSubjects(Number(form.department_id)).then(list=>setSpecializations([...new Set(list.map(s=>s.specialization))])).catch(()=>{});},[form.department_id]);
+  async function submit(e:React.FormEvent){e.preventDefault();setError('');setBusy(true);
+    try{const data=await loginFaculty({faculty_id:form.faculty_id,department_id:form.department_id?Number(form.department_id):null,role:form.role,specialization:form.specialization||null});cache.clear();session.set(data.token);cache.setQueryData(['/auth/me'],data.user);navigate('/',{replace:true});}
+    catch(err){setError(errorMessage(err));}finally{setBusy(false);}
+  }
+  return <LoginShell title="Faculty login" subtitle="Enter your faculty ID, department, role and specialization.">
+    {error&&<div className="error" role="alert">{error}</div>}
+    <form className="form" onSubmit={submit}>
+      <label>Faculty ID<input value={form.faculty_id} onChange={e=>setForm({...form,faculty_id:e.target.value.toUpperCase()})} placeholder="Faculty ID" autoComplete="off"/></label>
+      <label>Department<select value={form.department_id} onChange={e=>setForm({...form,department_id:e.target.value,specialization:''})}><option value="">Select department</option>{departments.map(d=><option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}</select></label>
+      <label>Role<select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}>{staffRoles.map(r=><option key={r} value={r}>{roleLabels[r]}</option>)}</select></label>
+      <label>Specialization<select value={form.specialization} onChange={e=>setForm({...form,specialization:e.target.value})}><option value="">Select specialization</option>{specializations.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
+      <Link to="/login" className="forgot">Back</Link>
+      <button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button>
+    </form>
+  </LoginShell>;
+}
+function AdminLogin(){
+  const session=useSession(),navigate=useNavigate(),cache=useQueryClient();
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [form,setForm]=useState({admin_id:'',password:''});
+  const [show,setShow]=useState(false);
+  async function submit(e:React.FormEvent){e.preventDefault();setError('');setBusy(true);
+    try{const data=await loginAdmin({admin_id:form.admin_id,password:form.password});cache.clear();session.set(data.token);cache.setQueryData(['/auth/me'],data.user);navigate('/',{replace:true});}
+    catch(err){setError(errorMessage(err));}finally{setBusy(false);}
+  }
+  return <LoginShell title="Super Admin login" subtitle="Enter your admin ID and password.">
+    {error&&<div className="error" role="alert">{error}</div>}
+    <form className="form" onSubmit={submit}>
+      <label>Admin ID<input value={form.admin_id} onChange={e=>setForm({...form,admin_id:e.target.value.toUpperCase()})} placeholder="Admin ID" autoComplete="off"/></label>
+      <label>Password<div style={{display:'flex',alignItems:'center',gap:6}}><input type={show?'text':'password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder="Enter your password" style={{flex:1}}/><button type="button" onClick={()=>setShow(!show)} style={{border:'1px solid var(--line)',background:'#fff',borderRadius:'6px',padding:'4px 8px',cursor:'pointer',fontSize:'.75rem'}}>{show?'Hide':'Show'}</button></div></label>
+      <Link to="/login" className="forgot">Back</Link>
+      <button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button>
+    </form>
+  </LoginShell>;
 }
 type Item={path:string;label:string;icon:LucideIcon;roles?:Role[];element:(user:User)=>ReactNode};
 const leaders:Role[]=['admin','hod','coordinator','teacher'];
@@ -70,6 +144,7 @@ const core:Item[]=[
 ];
 const extra:Item[]=[
   {path:'/reports',label:'Reports',icon:Activity,roles:leaders,element:u=><Reports user={u}/> },
+  {path:'/approvals',label:'Approvals',icon:ClipboardCheck,roles:['admin','teacher'],element:u=><Approvals user={u}/>},
   {path:'/audit',label:'Audit log',icon:Shield,roles:['admin'],element:()=> <Audit/>},
   {path:'/notifications',label:'Notifications',icon:Bell,element:()=> <Notifications/>},
   {path:'/profile',label:'My profile',icon:UserRound,element:u=><Profile user={u}/>},
@@ -114,6 +189,20 @@ function Overview({user}:{user:User}){
 function Missing({restricted=false}:{restricted?:boolean}){
   return <><Heading title={restricted?'Access restricted':'Page unavailable'}/><div className="panel article"><p>{restricted?'This page is outside your assigned role.':'We could not find that page in ACADORA.'}</p><Link className="button" to="/">Back to overview</Link></div></>;
 }
+function Approvals({user}:{user:User}){
+  const cache=useQueryClient();
+  const isAdmin=user.role==='admin';
+  const pending=useData<RecordRow[]>(isAdmin?'/approvals/faculty':'/approvals/students');
+  const approve=useMutation({mutationFn:async(id:number)=>api.post('/approvals/'+(isAdmin?'faculty':'student')+'/'+id),onSuccess:()=>{void cache.invalidateQueries();}});
+  return <>
+    <Heading eyebrow={isAdmin?'Staff approval':'Student approval'} title={isAdmin?'Pending faculty & staff':'Pending students in your section'}/>
+    <State query={pending}>
+      {pending.data?.length?<div className="panel"><table className="table"><thead><tr><th>Name</th><th>Identity</th><th>Department</th><th>Action</th></tr></thead><tbody>
+        {pending.data.map(r=><tr key={r.id}><td><strong>{r.name}</strong></td><td>{r.role==='student'?<>USN {r.usn}</>:<>{roleLabels[r.role]??r.role} · {r.faculty_id}</>}</td><td>{r.department_id??'—'}</td><td><button className="button" disabled={approve.isPending} onClick={()=>approve.mutate(r.id)}>Approve</button></td></tr>)}
+      </tbody></table></div>:<Empty message={isAdmin?'No staff accounts await approval.':'No students in your section await approval.'}/>}
+    </State>
+  </>;
+}
 function CatalogRoute({user}:{user:User}){const {resource}=useParams();return <Catalog key={resource} resource={resource??''} user={user}/>;}
 function Workspace({user}:{user:User}){
   const {token,set}=useSession();
@@ -142,7 +231,7 @@ function Workspace({user}:{user:User}){
   });
   return <div className="shell">
     {mobile&&<button className="nav-backdrop" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}
-    <aside className={'sidebar '+(mobile?'shown':'')}><Brand/><nav aria-label="Main navigation"><div className="nav-group"><span>Workspace</span>{links(navigation)}</div>
+    <aside className={'sidebar '+(mobile?'shown':'')}><PortalBrand/><nav aria-label="Main navigation"><div className="nav-group"><span>Workspace</span>{links(navigation)}</div>
       {(catalog.length>0||user.role==='admin')&&<details className="nav-group navigation-details" open={location.pathname.startsWith('/catalog/')||location.pathname==='/audit'?true:undefined}><summary>Administration <ChevronDown size={14}/></summary>{links([...catalog,...extra.filter(item=>item.path==='/audit'&&inRole(item,user))])}</details>}
     </nav><div className="sidebar-account"><span className="avatar">{user.name.split(' ').slice(0,2).map(n=>n[0]).join('')}</span><div><strong>{user.name}</strong><small>{roles[user.role]}</small></div></div></aside>
     <div className="workspace"><header className="topbar">
@@ -170,5 +259,5 @@ function Protected(){
   if(!token)return <Navigate to="/login" replace/>;
   return <State query={user}>{user.data&&<Workspace user={user.data}/>}</State>;
 }
-function App(){return <QueryClientProvider client={client}><MotionConfig reducedMotion="user"><BrowserRouter><Routes><Route path="/login" element={<AuthPage/>}/><Route path="/forgot" element={<AuthPage key="forgot" mode="forgot"/>}/><Route path="/reset" element={<AuthPage key="reset" mode="reset"/>}/><Route path="*" element={<Protected/>}/></Routes></BrowserRouter><Toaster position="bottom-right"/></MotionConfig></QueryClientProvider>;}
+function App(){return <QueryClientProvider client={client}><MotionConfig reducedMotion="user"><BrowserRouter><Routes><Route path="/login" element={<AuthPage/>}/><Route path="/login/student" element={<AuthPage mode="student"/>}/><Route path="/login/faculty" element={<AuthPage mode="faculty"/>}/><Route path="/login/admin" element={<AuthPage mode="admin"/>}/><Route path="/forgot" element={<AuthPage key="forgot" mode="forgot"/>}/><Route path="/reset" element={<AuthPage key="reset" mode="reset"/>}/><Route path="*" element={<Protected/>}/></Routes></BrowserRouter><Toaster position="bottom-right"/></MotionConfig></QueryClientProvider>;}
 createRoot(document.getElementById('root')!).render(<App/>);
