@@ -73,6 +73,7 @@ app.post('/api/auth/login/admin',authLimits,async(req,res)=>{
   const token=tokenFor(user.id);
   res.json({token,user:await identify(token)});
 });
+app.get('/api/login/departments',async(_req,res)=>{res.json(await rows('SELECT id,code,name FROM departments WHERE active ORDER BY code'));});
 app.get('/api/login/sections',async(req,res)=>{const d=numId.parse(req.query.department_id);res.json(await rows('SELECT id,name,semester,year_id FROM sections WHERE department_id=? ORDER BY semester,name',[d]));});
 app.get('/api/login/subjects',async(req,res)=>{const d=numId.parse(req.query.department_id);res.json(await rows('SELECT id,code,name,specialization FROM subjects WHERE department_id=? OR handling_id=? ORDER BY code',[d,d]));});
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');

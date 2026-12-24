@@ -38,9 +38,8 @@ export function Form({fields,initial={},onSubmit,busy,button='Save changes'}:{fi
     e.preventDefault();
     const form=new FormData(e.currentTarget);
     const result=Object.fromEntries(fields.map(f=>{
-      const value=form.get(f.key);
-      const fieldType:string=f.type??'text';
-      return [f.key,fieldType==='checkbox'?form.has(f.key):fieldType==='number'?value===''?null:Number(value):fieldType==='file'?value:String(value??'')];
+      const value=f.type==='multiselect'?form.getAll(f.key).map(v=>Number(v)):form.get(f.key);
+      return [f.key,f.type==='checkbox'?form.has(f.key):f.type==='number'?value===''?null:Number(value):f.type==='file'?value:f.type==='multiselect'?value:String(value??'')];
     }));
     onSubmit(result);
   }}>
@@ -49,6 +48,7 @@ export function Form({fields,initial={},onSubmit,busy,button='Save changes'}:{fi
       const has=(t:string)=>f.type===t;
       return <label key={f.key} className={has('checkbox')?'check':''}>
         {has('checkbox')?<><input name={f.key} type="checkbox" defaultChecked={Boolean(value)}/>{f.label}</>:<>{f.label}{
+          has('multiselect')?<div className="multiselect">{f.options?.map(o=><label key={o.value} className="check"><input type="checkbox" name={f.key} value={o.value} defaultChecked={Array.isArray(value)&&value.includes(o.value)}/>{o.label}</label>)}</div>:
           f.options?<select name={f.key} defaultValue={String(value)} required={f.required!==false}><option value="">Select {f.label.toLowerCase()}</option>{f.options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
           has('textarea')?<textarea name={f.key} defaultValue={String(value)} required={f.required!==false} maxLength={f.max??2000}/>:
           has('password')?<div style={{display:'flex',alignItems:'center',gap:6}}><input name={f.key} type={showPassword?'text':'password'} defaultValue={String(value)} required={f.required!==false} min={f.min} max={has('number')?f.max:undefined} maxLength={has('number')?f.max:undefined} step={has('number')?'any':undefined} accept={has('file')?'application/pdf':undefined} style={{flex:1}}/><button type="button" onClick={()=>setShowPassword(!showPassword)} style={{border:'1px solid var(--line)',background:'#fff',borderRadius:'6px',padding:'4px 8px',cursor:'pointer',fontSize:'.75rem'}}>{showPassword?'Hide':'Show'}</button></div>:

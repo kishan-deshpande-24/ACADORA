@@ -65,12 +65,17 @@ catalog.get('/eligibility',async(req,res)=>{
 });
 catalog.post('/eligibility',async(req,res)=>{
   allow(req.user,'admin','hod');
-  const b=z.object({subject_id:id,faculty_id:id}).parse(req.body);
-  const [match]=await rows("SELECT sub.department_id FROM subjects sub JOIN users u ON u.id=? AND u.active AND u.role='faculty' AND u.department_id=sub.handling_id AND u.specialization=sub.specialization WHERE sub.id=?",[b.faculty_id,b.subject_id]);
-  if(!match) throw new HttpError(422,'Faculty must be active and match the handling department and specialization.');
-  if(req.user.role==='hod'&&match.department_id!==req.user.department_id) throw new HttpError(403,'Subject outside your department.');
-  await write('INSERT INTO eligibility VALUES(?,?)',[b.subject_id,b.faculty_id]);
-  res.status(201).json(b);
+  const b=z.object({subject_id:id.optional(),subject_ids:z.array(id).optional(),faculty_id:id}).parse(req.body);
+  const subjects=b.subject_ids?.length?b.subject_ids:(b.subject_id?[b.subject_id]:[]);
+  if(!subjects.length) throw new HttpError(422,'Choose at least one subject.');
+  for(const sid of subjects){
+    const [match]=await rows("SELECT sub.department_id FROM subjects sub JOIN users u ON u.id=? AND u.active AND u.role='faculty' AND u.department_id=sub.handling_id AND u.specialization=sub.specialization WHERE sub.id=?",[b.faculty_id,sid]);
+    if(!match) throw new HttpError(422,'Faculty must be active and match the handling department and specialization.');
+    if(req.user.role==='hod'&&match.department_id!==req.user.department_id) throw new HttpError(403,'Subject outside your department.');
+    await write('INSERT IGNORE INTO eligibility VALUES(?,?)',[sid,b.faculty_id]);
+  }
+  await write('INSERT INTO audit_logs(user_id,action,entity_id) VALUES(?,?,?)',[req.user.id,'eligibility created',b.faculty_id]);
+  res.status(201).json({faculty_id:b.faculty_id});
 });
 catalog.delete('/eligibility/:subject/:faculty',async(req,res)=>{
   allow(req.user,'admin','hod');
@@ -152,5 +157,26 @@ async function mutate(req:Request,res:import('express').Response) {
   });
   res.status(rowId?200:201).json({id:res.locals.entityId});
 }
-catalog.post('/:resource',mutate);
-catalog.put('/:resource/:id',mutate);
+catalog.delete('/:resource/:id',async(req,res)=>{
+  const key=req.params.resource as Resource;
+  if(!Object.hasOwn(resource,key)) throw new HttpError(404,'Resource unavailable.');
+  if(['eligibility','availability','room_availability'].includes(key)) throw new HttpError(404,'Resource unavailable.');
+  const rowId=id.parse(req.params.id);
+  if(key==='sections') allow(req.user,'admin','coordinator');
+  else if(['subjects','syllabus','requirements'].includes(key)) allow(req.user,'admin','hod');
+  else allow(req.user,'admin');
+  if(req.user.role==='hod'){
+    const [existing]=await rows('SELECT * FROM '+key+' WHERE id=?',[rowId]);
+    if(!existing) throw new HttpError(404,'Record unavailable.');
+    const department=key==='subjects'?existing.department_id:(await rows('SELECT department_id FROM '+(key==='requirements'?'sections':'subjects')+' WHERE id=?',[key==='requirements'?existing.section_id:existing.subject_id]))[0]?.department_id;
+    if(department!==req.user.department_id) throw new HttpError(403,'Record outside your department.');
+  }
+  if(req.user.role==='coordinator'&&key==='sections'){
+    const [assigned]=await rows('SELECT department_id,semester,year_id FROM sections WHERE id=?',[req.user.section_id]);
+    const [target]=await rows('SELECT department_id,semester,year_id FROM sections WHERE id=?',[rowId]);
+    if(!target||target.department_id!==assigned?.department_id||target.semester!==assigned?.semester||target.year_id!==assigned?.year_id) throw new HttpError(403,'Section outside your assigned year.');
+  }
+  await write('DELETE FROM '+key+' WHERE id=?',[rowId]);
+  await write('INSERT INTO audit_logs(user_id,action,entity_id) VALUES(?,?,?)',[req.user.id,key+' deleted',rowId]);
+  res.status(204).end();
+});

@@ -192,7 +192,7 @@ function Missing({restricted=false}:{restricted?:boolean}){
 function Approvals({user}:{user:User}){
   const cache=useQueryClient();
   const isAdmin=user.role==='admin';
-  const pending=useData<RecordRow[]>(isAdmin?'/approvals/faculty':'/approvals/students');
+  const pending=useData<RecordRow[]>(isAdmin?'/approvals/faculty':'/approvals/students',true);
   const approve=useMutation({mutationFn:async(id:number)=>api.post('/approvals/'+(isAdmin?'faculty':'student')+'/'+id),onSuccess:()=>{void cache.invalidateQueries();}});
   return <>
     <Heading eyebrow={isAdmin?'Staff approval':'Student approval'} title={isAdmin?'Pending faculty & staff':'Pending students in your section'}/>
